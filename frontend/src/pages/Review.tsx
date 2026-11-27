@@ -68,7 +68,7 @@ export default function Review() {
           acceptable: data.label?.acceptable ?? [],
           ambiguous: data.label?.ambiguous ?? false,
           note: data.label?.note ?? "",
-          reviewed: data.label?.reviewed ?? false,
+          reviewed: data.label?.reviewed ?? true,
           reviewed_by: data.label?.reviewed_by ?? "web"
         });
       })
@@ -93,7 +93,7 @@ export default function Review() {
       const values = await form.validateFields();
       const saved = await api.saveLabel(selectedId, {
         ...values,
-        reviewed: true,
+        reviewed: values.reviewed ?? true,
         reviewed_by: values.reviewed_by || "web"
       });
       message.success(`案例 ${saved.case_id} 标签已保存并标记为已复核`);
@@ -228,7 +228,7 @@ export default function Review() {
                   loading={saving}
                   onClick={() => void save()}
                 >
-                  保存并标记已复核
+                  保存标签
                 </Button>
               </Form>
             </Card>
