@@ -94,6 +94,20 @@ pytest backend/tests -q                # 11 passed
 `frontend/` 是面向小白的操作界面，包含总览、案例库、案例详情、人工复核、
 任务中心和数据来源六个页面。前端通过 Vite 代理访问后端，开发时无需处理 CORS。
 
+### Windows 一键启动
+
+双击项目根目录的 `start_pipattr.cmd`。脚本会自动：
+
+1. 检查 Python 和前端依赖。
+2. 启动后端 `127.0.0.1:8000`。
+3. 启动前端 `127.0.0.1:5173`。
+4. 打开浏览器页面。
+
+停止服务双击 `stop_pipattr.cmd`。
+
+如果 Docker 安装在 WSL 中，可以双击 `start_pipattr_docker.cmd`，
+脚本会自动把项目路径转成 WSL 路径并执行 `docker compose up -d --build`。
+
 ```powershell
 cd frontend
 npm install
