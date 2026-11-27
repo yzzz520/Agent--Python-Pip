@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
@@ -169,6 +171,18 @@ def get_case_patch(case_id: str, session: Session = Depends(get_session)) -> str
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"no verified patch for case {cid}")
     return path.read_text(encoding="utf-8", errors="replace")
+
+
+@router.get(
+    "/{case_id}/trace",
+    summary="Agent tool-call trace",
+)
+def get_case_trace(case_id: str) -> dict:
+    cid = case_id_or_404(case_id)
+    path = config.DATA_DIR / "agent_traces" / f"trace_{cid}.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"no agent trace for case {cid}")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @router.post(

@@ -7,6 +7,12 @@ service can start even when those scripts are absent.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -29,6 +35,126 @@ def _now() -> datetime:
 
 def _accuracy(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator, 4) if denominator else None
+
+
+def _run_script(args: list[str], timeout: int = 600) -> tuple[float, str]:
+    """Run a repository-root script and return (duration, combined output)."""
+
+    timeout = max(10, min(int(timeout), 600))
+    started = time.perf_counter()
+    result = subprocess.run(
+        [sys.executable, *args],
+        cwd=config.DATA_DIR,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+    )
+    duration = round(time.perf_counter() - started, 2)
+    output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"script failed with returncode {result.returncode}: {output[-2000:]}"
+        )
+    return duration, output
+
+
+def _source_id(repo: str, path: str) -> str:
+    return hashlib.sha1(f"{repo}:{path}".encode("utf-8")).hexdigest()[:12]
+
+
+def _source_out(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _source_id(entry["repo"], entry["path"]),
+        "repo": entry["repo"],
+        "path": entry["path"],
+        "priority": entry.get("priority"),
+        "category": entry.get("category"),
+        "kind": entry.get("kind"),
+        "risk": entry.get("risk"),
+        "tags": list(entry.get("tags") or []),
+        "curated": bool(entry.get("curated", True)),
+        "stars": entry.get("stars"),
+        "raw_url": entry.get("raw_url"),
+        "discovery_source": entry.get("discovery_source"),
+    }
+
+
+def load_sources() -> dict[str, Any]:
+    path = config.DATA_DIR / "requirements_sources.json"
+    if not path.is_file():
+        return {"count": 0, "entries": []}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    entries = [_source_out(item) for item in payload.get("entries", [])]
+    return {"count": len(entries), "entries": entries}
+
+
+def add_source(payload: dict[str, Any]) -> dict[str, Any]:
+    url = str(payload.get("url") or "").strip()
+    if not url:
+        raise ValueError("url is required")
+
+    args = [
+        "collect_requirements.py",
+        "--add-url",
+        url,
+        "--priority",
+        str(payload.get("priority") or "P1"),
+        "--render-md",
+    ]
+    if payload.get("category"):
+        args += ["--category", str(payload["category"])]
+    if payload.get("kind"):
+        args += ["--kind", str(payload["kind"])]
+    if payload.get("risk"):
+        args += ["--risk", str(payload["risk"])]
+    for tag in payload.get("tags") or []:
+        args += ["--tag", str(tag)]
+
+    _run_script(args, timeout=180)
+
+    from collect_requirements import parse_source
+
+    repo, path, _branch = parse_source(url)
+    sources = load_sources()["entries"]
+    matches = [
+        item
+        for item in sources
+        if item["repo"] == repo and (path is None or item["path"] == path)
+    ]
+    if not matches:
+        raise RuntimeError(f"source {repo} was processed but not found in the index")
+    return matches[-1]
+
+
+def download_source(payload: dict[str, Any]) -> dict[str, Any]:
+    repo = str(payload.get("repo") or "").strip()
+    path = str(payload.get("path") or "").strip()
+    if not repo or not path:
+        raise ValueError("repo and path are required")
+
+    _run_script(
+        [
+            "download_requirements.py",
+            "--repo",
+            repo,
+            "--path",
+            path,
+            "--limit",
+            "1",
+            "--git-only",
+        ],
+        timeout=300,
+    )
+
+    manifest_path = config.DATA_DIR / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for item in reversed(manifest.get("entries", [])):
+        if item.get("repo") == repo and item.get("path") == path:
+            return item
+    raise RuntimeError(f"download finished but {repo}::{path} is not in manifest.json")
 
 
 def build_stats(session: Session) -> dict[str, Any]:
@@ -108,6 +234,12 @@ def execute_job(session: Session, case_id: str, kind: str, timeout: int = 120) -
         return rerun_rule(session, case_id)
     if kind == "pip":
         return rerun_pip(session, case_id, timeout=timeout)
+    if kind == "llm":
+        return rerun_llm(session, case_id, timeout=timeout)
+    if kind == "agent":
+        return rerun_agent(session, case_id, timeout=timeout)
+    if kind == "verify":
+        return rerun_verify(session, case_id, timeout=timeout)
     raise ValueError(f"unknown job kind: {kind!r}")
 
 
@@ -173,3 +305,48 @@ def rerun_pip(session: Session, case_id: str, timeout: int = 120) -> dict[str, A
         "duration_sec": round(duration, 2),
         "run_mode": "dry-run",
     }
+
+
+def _rerun_and_ingest(
+    session: Session, case_id: str, kind: str, args: list[str], timeout: int
+) -> dict[str, Any]:
+    duration, output = _run_script(args, timeout=timeout)
+    from .ingest import ingest_case
+
+    ingest_case(session, case_id)
+    session.commit()
+    return {
+        "approach": kind,
+        "duration_sec": duration,
+        "log_tail": output[-1200:],
+    }
+
+
+def rerun_llm(session: Session, case_id: str, timeout: int = 300) -> dict[str, Any]:
+    return _rerun_and_ingest(
+        session,
+        case_id,
+        "llm",
+        ["llm_analyzer.py", "--cases", case_id],
+        timeout,
+    )
+
+
+def rerun_agent(session: Session, case_id: str, timeout: int = 600) -> dict[str, Any]:
+    return _rerun_and_ingest(
+        session,
+        case_id,
+        "agent",
+        ["agent_analyzer.py", "--cases", case_id, "--preload", "--max-steps", "6"],
+        timeout,
+    )
+
+
+def rerun_verify(session: Session, case_id: str, timeout: int = 600) -> dict[str, Any]:
+    return _rerun_and_ingest(
+        session,
+        case_id,
+        "verify",
+        ["verify_fix.py", "--case", case_id],
+        timeout,
+    )

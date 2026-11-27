@@ -1,8 +1,10 @@
-# Python 依赖安装失败归因与自动修复系统
+# Python 依赖安装失败智能诊断与修复系统
+
+[![CI](https://github.com/yzzz520/Agent--Python-Pip/actions/workflows/ci.yml/badge.svg)](https://github.com/yzzz520/Agent--Python-Pip/actions/workflows/ci.yml)
 
 从 GitHub 采集真实 `requirements` 文件 → 在受控环境执行 pip 并捕获原始报错 →
 用**规则基线 / 单步 LLM / 工具调用 Agent** 三条轨道做失败归因 →
-对 Agent 提出的修复做**真实安装级验证** → 通过 FastAPI 对外提供数据与任务接口。
+对 Agent 提出的修复做**真实安装级验证** → 通过 FastAPI + React 提供数据、任务与人工复核界面。
 
 > 这不是一个"网页"，而是一条可复现的评测管道 + 一个服务层。
 > 接口细节见 [`backend/README.md`](backend/README.md)，结项说明见 [`CONCLUSION.md`](CONCLUSION.md)。
@@ -41,7 +43,10 @@ GitHub ──► collect_requirements.py ──► requirements_sources.json (91
                                 verify_fix.py（真实安装 + pip check + import）
                                               │
                                               ▼
-                            backend/：FastAPI + SQLAlchemy + SQLite（6 表 / 13 接口）
+                     backend/：FastAPI + SQLAlchemy + SQLite（6 表 / 17 接口）
+                                              │
+                                              ▼
+                     frontend/：React + Vite + Ant Design（6 个页面）
 ```
 
 ## 数据规模
@@ -75,14 +80,46 @@ GitHub ──► collect_requirements.py ──► requirements_sources.json (91
 ## 后端服务
 
 `backend/` 把上述产物变成 REST 服务：6 张表（案例 / pip 运行 / 三方归因报告 / 标签 /
-修复验证 / 任务）、13 个接口、异步重跑任务、OpenAPI 文档。
+修复验证 / 任务）、17 个接口、异步重跑任务、OpenAPI 文档。
 
 ```powershell
 pip install -r backend/requirements.txt
 python -m backend.seed                 # 期望 {"cases": 41, "runs": 41, "reports": 61, ...}
 uvicorn backend.main:app --port 8000   # http://127.0.0.1:8000/docs
-pytest backend/tests -q                # 9 passed
+pytest backend/tests -q                # 11 passed
 ```
+
+## 前端
+
+`frontend/` 是面向小白的操作界面，包含总览、案例库、案例详情、人工复核、
+任务中心和数据来源六个页面。前端通过 Vite 代理访问后端，开发时无需处理 CORS。
+
+```powershell
+cd frontend
+npm install
+npm run dev                            # http://127.0.0.1:5173
+```
+
+生产构建：
+
+```powershell
+cd frontend
+npm run build                          # 产物在 frontend/dist
+```
+
+也可以在 Docker 中一起启动：
+
+```powershell
+docker compose up --build
+# 前端 http://127.0.0.1:5173
+# API  http://127.0.0.1:8000/docs
+```
+
+前端按钮直接对接后端：
+
+- 案例详情：跑规则 / pip / LLM / Agent / 修复验证，全部走异步任务和轮询。
+- 人工复核：读写 golden label，支持 acceptable、ambiguous 和 reviewed。
+- 数据来源：添加 GitHub URL，或把已索引来源下载成新案例。
 
 ## 目录结构
 
@@ -101,6 +138,7 @@ repair_manifest.py          manifest 补录
 
 requirements_all/  error_all/  reports_all/  reports_llm_all/  reports_agent_all/
 agent_traces/  recovered/  evaluation/  prompts/  backend/
+frontend/                    React + Vite + Ant Design 操作界面
 ```
 
 ## 已知局限
@@ -114,7 +152,9 @@ agent_traces/  recovered/  evaluation/  prompts/  backend/
 - **dry-run 并非无副作用**：pip 在解析阶段仍会下载元数据、构建 sdist，因此数据集里混有
   `build_failure` 与 `timeout`。
 - **容器化**：`Dockerfile` 与 `docker-compose.yml` 已就绪，但未在有 Docker 的机器上实际构建验证。
+- **前端权限**：当前没有登录与角色控制，标签写入和任务触发对所有访问者开放，只适合内网演示。
+- **长任务**：Agent 与真实安装验证可能需要数分钟，前端通过 202 + 轮询展示状态。
 
 ## License
 
-仓库暂未声明 License（建议补 MIT）。
+仓库暂未声明 License。

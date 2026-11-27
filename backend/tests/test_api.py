@@ -103,3 +103,19 @@ def test_rule_job_runs_and_persists(client: TestClient) -> None:
 
     assert status == "succeeded", body
     assert body["result"]["failure_type"] == "python_version_mismatch"
+
+
+def test_sources_index(client: TestClient) -> None:
+    body = client.get("/api/sources").json()
+    assert body["count"] >= 90
+    assert any(item["repo"] == "pytorch/pytorch" for item in body["entries"])
+    assert all(item["id"] for item in body["entries"])
+
+
+def test_agent_trace_endpoint(client: TestClient) -> None:
+    response = client.get("/api/cases/000/trace")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["case_id"] == "000"
+    assert body["tool_calls"] >= 1
+    assert body["trace"]

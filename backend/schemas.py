@@ -121,7 +121,7 @@ class LabelIn(BaseModel):
 
 
 class JobCreate(BaseModel):
-    kind: Literal["rule", "pip"] = "rule"
+    kind: Literal["rule", "pip", "llm", "agent", "verify"] = "rule"
     timeout: int = Field(default=120, ge=10, le=600)
 
 
@@ -161,3 +161,37 @@ class StatsOut(BaseModel):
     by_approach: list[ApproachStats]
     dataset_failure_type_counts: dict[str, int]
     label_failure_type_counts: dict[str, int]
+
+
+class SourceIn(BaseModel):
+    url: str
+    priority: str = "P1"
+    category: str | None = None
+    kind: str | None = None
+    risk: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class SourceDownloadIn(BaseModel):
+    repo: str
+    path: str
+
+
+class SourceOut(BaseModel):
+    id: str
+    repo: str
+    path: str
+    priority: str | None = None
+    category: str | None = None
+    kind: str | None = None
+    risk: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    curated: bool = True
+    stars: int | None = None
+    raw_url: str | None = None
+    discovery_source: str | None = None
+
+
+class SourceListOut(BaseModel):
+    count: int
+    entries: list[SourceOut]

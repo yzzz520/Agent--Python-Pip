@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from . import __version__, config
 from .db import SessionLocal, init_db
 from .models import AttributionReport, Case
-from .routers import cases, jobs, labels, stats
+from .routers import cases, jobs, labels, sources, stats
 
 logging.basicConfig(
     level=logging.INFO,
@@ -63,6 +63,7 @@ app.include_router(cases.router)
 app.include_router(labels.router)
 app.include_router(stats.router)
 app.include_router(jobs.router)
+app.include_router(sources.router)
 
 
 @app.get("/", tags=["ops"], summary="Service index")
@@ -82,6 +83,7 @@ def index() -> dict[str, object]:
             "/api/labels",
             "/api/labels/{case_id}",
             "/api/stats",
+            "/api/sources",
             "/healthz",
         ],
     }
